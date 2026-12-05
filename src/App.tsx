@@ -36,7 +36,8 @@ import {
   type BookingPrefs,
   type RouteDraft,
 } from "./lib/storage";
-import { addDays, buildBookingUrl } from "./lib/booking";
+import { buildBookingUrl } from "./lib/booking";
+import { addDays } from "./lib/schedule";
 import { computeDays } from "./lib/days";
 import { routeKeyOf, useRouteWeather } from "./lib/useRouteWeather";
 import { fetchRoute, primeLegs } from "./lib/routing";
@@ -50,6 +51,7 @@ import {
   insertWaypoint as insertWaypointAt,
   isClosedLoop,
   prependWaypoint as prependWaypointTo,
+  removeWaypoint as removeWaypointFrom,
   reorderWaypoint as reorderWaypointIn,
   replaceEnd,
   reverseWaypoints,
@@ -120,6 +122,8 @@ export default function App() {
   const [geniusCands, setGeniusCands] = useState<TourCandidate[] | null>(null);
   const [geniusIdx, setGeniusIdx] = useState(0);
   const geniusPrev = useRef<Waypoint[]>([]);
+  const geniusCandsRef = useRef(geniusCands);
+  geniusCandsRef.current = geniusCands;
   const geniusProfile = useRef<RouteProfile>("kurvig");
   const [showRoutes, setShowRoutes] = useState(false);
   const [showClubTours, setShowClubTours] = useState(false);
@@ -147,32 +151,67 @@ export default function App() {
   // On first launch only a shared route (#r=…) opens directly. A migration
   // link (#migrate=…, from the old address) is merged into storage and lands on
   // the Home screen, where the imported tours are now listed.
+  // A link opened while the planner is already running only changes the hash
+  // (no reload), hence the hashchange listener; a tour on the map is then
+  // only replaced after asking.
+  const [pendingShared, setPendingShared] = useState<Waypoint[] | null>(null);
+  const openShared = (shared: Waypoint[]) => {
+    setPendingShared(null);
+    setPendingDay(false);
+    setGeniusCands(null);
+    setWaypoints(shared.map((w) => ({ ...w, id: makeId() })));
+    setShowHome(false);
+    setShowQuickPlan(false);
+    setFitSignal((n) => n + 1);
+  };
   useEffect(() => {
-    const mig = readMigrationFromHash();
-    if (mig) {
-      setMigration(applyMigration(mig));
-      setDraft(loadDraft());
+    const stripHash = () =>
       history.replaceState(null, "", window.location.pathname + window.location.search);
-      return;
-    }
-    const shared = readSharedRoute();
-    if (shared && shared.length >= 2) {
-      setWaypoints(shared.map((w) => ({ ...w, id: makeId() })));
-      setShowHome(false);
-      setFitSignal((n) => n + 1);
-      history.replaceState(null, "", window.location.pathname + window.location.search);
-    }
+    const readHash = (launch: boolean) => {
+      const mig = readMigrationFromHash();
+      if (mig) {
+        try {
+          setMigration(applyMigration(mig));
+          const stored = loadDraft();
+          setDraft(stored);
+          if (waypointsRef.current.length < 2) draftKept.current = stored !== null;
+        } finally {
+          // Always: a hash left behind would re-run the import on every reload.
+          stripHash();
+        }
+        return;
+      }
+      const shared = readSharedRoute();
+      if (shared && shared.length >= 2) {
+        stripHash();
+        if (!launch && waypointsRef.current.length >= 2) setPendingShared(shared);
+        else openShared(shared);
+      }
+    };
+    readHash(true);
+    const onHash = () => readHash(false);
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
   // Auto-save the current route as a draft on every change. The very first run
   // (empty map right after launch) must not touch storage, otherwise it would
-  // wipe the draft we are offering to resume on the Home screen.
+  // wipe the draft we are offering to resume on the Home screen. For the same
+  // reason a stored draft that was not resumed survives until a new tour
+  // really exists (two points): one stray tap on the map must not destroy it.
+  // A Tour-Genius preview is not the rider's tour yet and is not saved.
   const draftTouched = useRef(false);
+  const draftKept = useRef(draft !== null);
   useEffect(() => {
-    if (waypoints.length === 0 && !draftTouched.current) return;
+    if (geniusCands) return;
+    if (draftKept.current) {
+      if (waypoints.length < 2) return;
+      draftKept.current = false;
+      setDraft(null);
+    } else if (waypoints.length === 0 && !draftTouched.current) return;
     draftTouched.current = true;
     saveDraft(waypoints, defaultProfile);
-  }, [waypoints, defaultProfile]);
+  }, [waypoints, defaultProfile, geniusCands]);
 
   useEffect(() => {
     if (!migration) return;
@@ -278,8 +317,7 @@ export default function App() {
       wps.map((w) => (w.id === id ? { ...w, lng, lat, name: w.nameEdited ? w.name : undefined } : w)),
     );
 
-  const removeWaypoint = (id: string) =>
-    setWaypoints((wps) => wps.filter((w) => w.id !== id));
+  const removeWaypoint = (id: string) => setWaypoints((wps) => removeWaypointFrom(wps, id));
 
   const setLegProfile = (id: string, profile: RouteProfile) =>
     setWaypoints((wps) =>
@@ -305,6 +343,7 @@ export default function App() {
     setRoute(null);
     setError(null);
     clearDraft(); // hard reset: forget the saved draft too
+    draftKept.current = false;
     setDraft(null);
     setConfirmReset(false);
   };
@@ -347,6 +386,7 @@ export default function App() {
 
   const resumeDraft = () => {
     if (!draft) return;
+    draftKept.current = false;
     setPendingDay(false);
     setDefaultProfile(draft.defaultProfile);
     setWaypoints(draft.waypoints.map((w) => ({ ...w, id: makeId() })));
@@ -386,14 +426,23 @@ export default function App() {
   const applyQuickPlan = (stops: QuickStop[]) => {
     setPendingDay(false);
     setWaypoints(
-      stops.map((s) => ({
-        id: makeId(),
-        lng: s.lng,
-        lat: s.lat,
-        name: s.name,
-        legProfile: s.legProfile,
-        dayEnd: s.dayEnd,
-      })),
+      stops.map((s, i) => {
+        // A stop the form left untouched keeps what the form doesn't show:
+        // the rider's own name and, while it still ends a day, that day's
+        // name, date and start time.
+        const src = s.source;
+        const endsDay = !!s.dayEnd || i === stops.length - 1;
+        return {
+          id: makeId(),
+          lng: s.lng,
+          lat: s.lat,
+          name: s.name,
+          nameEdited: src?.nameEdited,
+          legProfile: s.legProfile,
+          dayEnd: s.dayEnd,
+          ...(src && endsDay ? { dayName: src.dayName, dayDate: src.dayDate, dayStart: src.dayStart } : {}),
+        };
+      }),
     );
     setShowQuickPlan(false);
     setShowTourGenius(false);
@@ -421,7 +470,10 @@ export default function App() {
   };
 
   const onGeniusResults = (cands: TourCandidate[], profile: RouteProfile) => {
-    geniusPrev.current = waypoints; // snapshot to restore on discard
+    // Snapshot to restore on discard. Read through refs: the search runs for
+    // minutes and calls back the handler it got at the start. A second search
+    // during a preview must not take the previewed candidate for the tour.
+    if (!geniusCandsRef.current) geniusPrev.current = waypointsRef.current;
     geniusProfile.current = profile;
     setGeniusCands(cands);
     setGeniusIdx(0);
@@ -550,7 +602,15 @@ export default function App() {
   // genuinely lie on the loop — every candidate judged by BRouter, not by
   // straight-line geometry — so it rides as many passes as possible while
   // minimising back-tracking (no eastward Oberalp-style spurs).
+  // The new route replaces the tour on the map: ask first when there is one.
+  const [confirmPassRoute, setConfirmPassRoute] = useState(false);
+  const requestPassRoute = () => {
+    if (!passSession || passBusy) return;
+    if (waypoints.length >= 2) setConfirmPassRoute(true);
+    else void createPassRoute();
+  };
   const createPassRoute = async () => {
+    setConfirmPassRoute(false);
     if (!passSession || passBusy) return;
     setPassBusy(true);
     const { start, end } = passSession;
@@ -592,6 +652,7 @@ export default function App() {
       } catch (e) {
         if (ctrl.signal.aborted) return; // the rider cancelled the session
         // Router unreachable → fall back to the plain marked-only ordering.
+        keepError.current = true; // must survive the routing that follows
         setError(
           `Pässe-Optimierer nicht erreichbar – einfache Reihenfolge verwendet. (${(e as Error).message})`,
         );
@@ -631,6 +692,9 @@ export default function App() {
   const [routeAttempt, setRouteAttempt] = useState(0);
   const retryRoute = () => setRouteAttempt((n) => n + 1);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>();
+  // A notice from elsewhere (Pässeplaner fallback) that the next routing run
+  // must not wipe.
+  const keepError = useRef(false);
   // Only positions and riding styles matter for routing. Names, day ends and
   // day labels change without a single new request.
   const routeKey = routeKeyOf(waypoints);
@@ -652,7 +716,8 @@ export default function App() {
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(async () => {
       setLoading(true);
-      setError(null);
+      if (keepError.current) keepError.current = false;
+      else setError(null);
       try {
         const result = await fetchRoute(waypoints, controller.signal);
         setRoute(result);
@@ -663,7 +728,8 @@ export default function App() {
           setError((err as Error).message);
         }
       } finally {
-        setLoading(false);
+        // A superseded run must not switch off the spinner of its successor.
+        if (!controller.signal.aborted) setLoading(false);
       }
     }, 300);
 
@@ -832,6 +898,7 @@ export default function App() {
                   lat: w.lat,
                   legProfile: w.legProfile,
                   dayEnd: w.dayEnd,
+                  source: w,
                 }))
               : undefined
           }
@@ -865,9 +932,33 @@ export default function App() {
           niceCount={passNiceCount}
           busy={passBusy}
           progress={passProgress}
-          onCreate={createPassRoute}
+          onCreate={requestPassRoute}
           onCancel={cancelPassSession}
         />
+      )}
+
+      {pendingShared && (
+        <ConfirmDialog
+          title="Aktuelle Tour ersetzen?"
+          confirmLabel="Ersetzen"
+          onConfirm={() => openShared(pendingShared)}
+          onCancel={() => setPendingShared(null)}
+        >
+          Die Tour auf der Karte ({waypoints.length} Punkte) wird durch die geteilte Tour ersetzt.
+          Nicht gespeicherte Änderungen gehen verloren.
+        </ConfirmDialog>
+      )}
+
+      {confirmPassRoute && (
+        <ConfirmDialog
+          title="Aktuelle Tour ersetzen?"
+          confirmLabel="Ersetzen"
+          onConfirm={() => void createPassRoute()}
+          onCancel={() => setConfirmPassRoute(false)}
+        >
+          Die Tour auf der Karte ({waypoints.length} Punkte) wird durch die Pässe-Tour ersetzt.
+          Nicht gespeicherte Änderungen gehen verloren.
+        </ConfirmDialog>
       )}
 
       {confirmReset && (

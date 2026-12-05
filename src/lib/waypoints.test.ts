@@ -11,6 +11,7 @@ import {
   canReorder,
   closeLoop,
   reverseWaypoints,
+  removeWaypoint,
 } from "./waypoints";
 import type { Waypoint } from "../types";
 
@@ -247,5 +248,62 @@ describe("pointLabel", () => {
     expect(pointLabel({ ...at, name: "Kaffee, Löwen", nameEdited: true })).toBe("Kaffee, Löwen");
     expect(pointLabel(at)).toBe("46.634, 8.594");
     expect(pointLabel(at, "Punkt 2")).toBe("Punkt 2");
+  });
+});
+
+// A day's name, date and start time live on the waypoint that ends it; for
+// the open last day that is the tour's last waypoint.
+describe("last day's data follows the end of the tour", () => {
+  const META = { dayName: "Anreise", dayDate: "2026-12-06", dayStart: "07:30" };
+  const withMeta = (): Waypoint[] => open().map((w) => (w.id === "b" ? { ...w, ...META } : w));
+
+  it("moves to an appended point", () => {
+    const out = appendWaypoint(withMeta(), NEW, "kurvig");
+    expect(out[3]).toMatchObject(META);
+    expect(out[2].dayName).toBeUndefined();
+    expect(out[2].dayDate).toBeUndefined();
+    expect(out[2].dayStart).toBeUndefined();
+  });
+
+  it("stays on an overnight stop when the next day begins", () => {
+    const wps = withMeta().map((w) => (w.id === "b" ? { ...w, dayEnd: true } : w));
+    const out = appendWaypoint(wps, NEW, "kurvig");
+    expect(out[2]).toMatchObject(META);
+    expect(out[3].dayName).toBeUndefined();
+  });
+
+  it("moves to the new destination ('Ziel hier')", () => {
+    expect(replaceEnd(withMeta(), NEW, "kurvig")[3]).toMatchObject(META);
+    const closed = loop().map((w) => (w.id === "s2" ? { ...w, ...META } : w));
+    const out = replaceEnd(closed, NEW, "kurvig");
+    expect(out[out.length - 1]).toMatchObject({ id: "n", ...META });
+  });
+
+  it("falls back to the previous point when the last one is removed", () => {
+    const out = removeWaypoint(withMeta(), "b");
+    expect(out.map((w) => w.id)).toEqual(["s", "a"]);
+    expect(out[1]).toMatchObject(META);
+  });
+
+  it("removing a point in the middle changes nothing else", () => {
+    const out = removeWaypoint(withMeta(), "a");
+    expect(out.map((w) => w.id)).toEqual(["s", "b"]);
+    expect(out[1]).toMatchObject(META);
+  });
+});
+
+describe("own names and start times through edits", () => {
+  it("reordering moves 'nameEdited' with the name", () => {
+    const wps = open().map((w) => (w.id === "a" ? { ...w, name: "Mein Hotel, super", nameEdited: true } : w));
+    const out = reorderWaypoint(wps, "a", 1);
+    expect(out[2]).toMatchObject({ id: "a", name: "Mein Hotel, super", nameEdited: true });
+    expect(out[1].nameEdited).toBeUndefined();
+  });
+
+  it("reversing and closing drop the start time with the other day data", () => {
+    const wps = open().map((w) => (w.id === "b" ? { ...w, dayStart: "07:00" } : w));
+    expect(reverseWaypoints(wps).every((w) => w.dayStart === undefined)).toBe(true);
+    const first = open().map((w) => (w.id === "s" ? { ...w, dayStart: "07:00" } : w));
+    expect(closeLoop(first, "x", "kurvig")[3].dayStart).toBeUndefined();
   });
 });

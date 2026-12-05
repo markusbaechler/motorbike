@@ -1,14 +1,6 @@
 import { BOOKING_AID } from "../config";
 import type { BookingPrefs } from "./storage";
 
-// Add n days to an ISO yyyy-mm-dd date string.
-export function addDays(iso: string, n: number): string {
-  const d = new Date(iso + "T00:00:00");
-  if (Number.isNaN(d.getTime())) return iso;
-  d.setDate(d.getDate() + n);
-  return d.toISOString().slice(0, 10);
-}
-
 /**
  * Build a Booking.com search deep link with pre-filled location, dates and
  * traveller preferences. No API/affiliation required. The club's affiliate id

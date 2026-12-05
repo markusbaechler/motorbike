@@ -46,10 +46,38 @@ export function appendWaypoint(
   defaultProfile: RouteProfile,
 ): Waypoint[] {
   const wp: Waypoint = { ...point, legProfile: defaultProfile };
-  if (!isClosedLoop(wps)) return [...wps, wp];
+  if (!isClosedLoop(wps)) return extendEnd(wps, wp);
   const copy = [...wps];
   copy.splice(wps.length - 1, 0, wp);
   return copy;
+}
+
+const DAY_META = { dayName: undefined, dayDate: undefined, dayStart: undefined };
+
+/**
+ * A day's name, date and start time live on the waypoint that ends it; for
+ * the last (open) day that is the tour's last waypoint. When the end of the
+ * tour moves, they move along, otherwise the last day would lose them.
+ */
+function extendEnd(wps: Waypoint[], wp: Waypoint): Waypoint[] {
+  const last = wps[wps.length - 1];
+  if (!last || last.dayEnd) return [...wps, wp];
+  const { dayName, dayDate, dayStart } = last;
+  return [...wps.slice(0, -1), { ...last, ...DAY_META }, { ...wp, dayName, dayDate, dayStart }];
+}
+
+/** Remove a point. The open last day keeps its name, date and start time. */
+export function removeWaypoint(wps: Waypoint[], id: string): Waypoint[] {
+  const i = wps.findIndex((w) => w.id === id);
+  if (i < 0) return wps;
+  const rest = wps.filter((w) => w.id !== id);
+  const gone = wps[i];
+  const last = rest[rest.length - 1];
+  if (i === wps.length - 1 && !gone.dayEnd && last && !last.dayEnd) {
+    const { dayName, dayDate, dayStart } = gone;
+    rest[rest.length - 1] = { ...last, dayName, dayDate, dayStart };
+  }
+  return rest;
 }
 
 /**
@@ -85,8 +113,10 @@ export function replaceEnd(
   defaultProfile: RouteProfile,
 ): Waypoint[] {
   const wp: Waypoint = { ...point, legProfile: defaultProfile };
-  if (!isClosedLoop(wps)) return [...wps, wp];
-  return [...wps.slice(0, -1), wp];
+  if (!isClosedLoop(wps)) return extendEnd(wps, wp);
+  // The closing copy carried the last day's data: the new end takes it over.
+  const { dayName, dayDate, dayStart } = wps[wps.length - 1];
+  return [...wps.slice(0, -1), { ...wp, dayName, dayDate, dayStart }];
 }
 
 /**
@@ -106,7 +136,7 @@ export function prependWaypoint(
   const rest = wps.map((w, i) => {
     if (i === 0) return { ...w, legProfile: defaultProfile };
     if (closed && i === wps.length - 1) {
-      return { ...w, lng: point.lng, lat: point.lat, name: point.name };
+      return { ...w, lng: point.lng, lat: point.lat, name: point.name, nameEdited: undefined };
     }
     return w;
   });
@@ -153,7 +183,7 @@ export function reorderWaypoint(wps: Waypoint[], id: string, direction: -1 | 1):
   const i = wps.findIndex((w) => w.id === id);
   if (!canReorder(wps, i, direction)) return wps;
   const j = i + direction;
-  const place = (w: Waypoint) => ({ id: w.id, lng: w.lng, lat: w.lat, name: w.name });
+  const place = (w: Waypoint) => ({ id: w.id, lng: w.lng, lat: w.lat, name: w.name, nameEdited: w.nameEdited });
   const copy = [...wps];
   copy[i] = { ...wps[i], ...place(wps[j]) };
   copy[j] = { ...wps[j], ...place(wps[i]) };
@@ -176,8 +206,7 @@ export function closeLoop(wps: Waypoint[], id: string, defaultProfile: RouteProf
       id,
       legProfile: defaultProfile,
       dayEnd: undefined,
-      dayName: undefined,
-      dayDate: undefined,
+      ...DAY_META,
     },
   ];
 }
@@ -192,7 +221,7 @@ export function reverseWaypoints(wps: Waypoint[]): Waypoint[] {
   const n = wps.length;
   const rev = [...wps]
     .reverse()
-    .map((w) => ({ ...w, dayEnd: undefined, dayName: undefined, dayDate: undefined }));
+    .map((w) => ({ ...w, dayEnd: undefined, ...DAY_META }));
   for (let k = 1; k < n; k++) rev[k].legProfile = wps[n - k].legProfile;
   return rev;
 }

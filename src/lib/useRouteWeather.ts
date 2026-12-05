@@ -50,6 +50,10 @@ export function carryOver(prev: RouteWeather, plans: DayPlan[]): DayWxState[] {
 
 const STABLE_MS = 1000;
 const TICK_MS = 5 * 60_000; // "jetzt" as default start moves with the clock
+// The forecast is asked again once the 30-minute cache (lib/weather.ts) has
+// expired, and soon after a failed request.
+const REFRESH_MS = 31 * 60_000;
+const RETRY_MS = 60_000;
 
 /**
  * `pending`: the route on screen was computed for older waypoints (routing in
@@ -102,10 +106,33 @@ export function useRouteWeather(
   const stateRef = useRef(state);
   stateRef.current = state;
 
+  // Bumped to ask again without a change of the route: on a timer, when the
+  // connection is back, and after an error. Without it a day with a fixed
+  // date kept "nicht verfügbar" (or an old forecast) until the next edit.
+  const [refresh, setRefresh] = useState(0);
+  const seenRefresh = useRef(0);
   useEffect(() => {
+    const bump = () => setRefresh((n) => n + 1);
+    const t = setInterval(bump, REFRESH_MS);
+    window.addEventListener("online", bump);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("online", bump);
+    };
+  }, []);
+
+  useEffect(() => {
+    const refreshed = seenRefresh.current !== refresh;
+    seenRefresh.current = refresh;
     const initial = carryOver(stateRef.current, plans);
-    setState({ plans, wx: initial });
-    if (initial.every((s) => s.status !== "loading")) return;
+    // On a refresh the days that have values are asked again as well; they
+    // keep showing the old values until the new ones are in.
+    const todo = initial.map((s) => s.status === "loading" || (refreshed && s.status === "ok"));
+    setState((prev) =>
+      prev.plans === plans && prev.wx.every((s, i) => s === initial[i]) ? prev : { plans, wx: initial },
+    );
+    if (!todo.some(Boolean)) return;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const ctrl = new AbortController();
     const setDay = (i: number, s: DayWxState) =>
       setState((prev) =>
@@ -114,22 +141,28 @@ export function useRouteWeather(
     // Wait until the route is stable (dragging, typing) before asking.
     const timer = setTimeout(async () => {
       for (let i = 0; i < plans.length; i++) {
-        if (initial[i].status !== "loading") continue;
+        if (!todo[i]) continue;
         try {
           const values = await fetchDayWeather(plans[i].stations, plans[i].date, ctrl.signal);
           if (ctrl.signal.aborted) return;
           setDay(i, { status: "ok", values });
         } catch (e) {
           if ((e as Error).name === "AbortError" || ctrl.signal.aborted) return;
-          setDay(i, { status: "error" });
+          if (initial[i].status !== "ok") setDay(i, { status: "error" });
+          // Offline: the "online" event asks again instead.
+          if (navigator.onLine !== false) {
+            clearTimeout(retry);
+            retry = setTimeout(() => setRefresh((n) => n + 1), RETRY_MS);
+          }
         }
       }
     }, STABLE_MS);
     return () => {
       clearTimeout(timer);
+      clearTimeout(retry);
       ctrl.abort();
     };
-  }, [plans]);
+  }, [plans, refresh]);
 
   // Same object as long as nothing changed (map chips depend on its identity);
   // in the render before the effect runs, show what carries over.

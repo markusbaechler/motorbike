@@ -2,7 +2,7 @@ import { computeDays, dayStats } from "./days";
 import { analyse, type ElevationPoint, type KnownPass, type RouteAnalysis } from "./analysis";
 import type { RouteResult, RouteProfile, Waypoint } from "../types";
 import { stationWx, type RouteWeather } from "./useRouteWeather";
-import { fmtHhMm } from "./schedule";
+import { fmtHhMm, formatDuration } from "./schedule";
 import { summarize } from "./weather";
 import { pointLabel } from "./waypoints";
 
@@ -15,11 +15,7 @@ const PROF_LABEL: Record<RouteProfile, string> = {
 function esc(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
-function fmtDur(min: number): string {
-  const h = Math.floor(min / 60);
-  const m = Math.round(min % 60);
-  return h > 0 ? `${h} h ${m} min` : `${m} min`;
-}
+const fmtDur = formatDuration;
 function fmtDate(iso?: string): string {
   if (!iso) return "";
   const d = new Date(iso + "T00:00:00");

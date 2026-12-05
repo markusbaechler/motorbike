@@ -41,7 +41,14 @@ export async function ensureEuroPasses(): Promise<KeyedPass[]> {
       const res = await fetch(DATA_URL, { cache: "no-cache" });
       if (!res.ok) throw new Error(`Pässe-Daten konnten nicht geladen werden (HTTP ${res.status}).`);
       const data = (await res.json()) as EuroPass[];
-      cache = data.map((p) => ({ ...p, key: passKey(p) }));
+      // The key must be unique: two rows on the same spot would put the same
+      // stop into the route twice.
+      const byKey = new Map<string, KeyedPass>();
+      for (const p of data) {
+        const key = passKey(p);
+        if (!byKey.has(key)) byKey.set(key, { ...p, key });
+      }
+      cache = [...byKey.values()];
       return cache;
     })().catch((e) => {
       inflight = null;

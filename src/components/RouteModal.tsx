@@ -1,3 +1,4 @@
+import { formatDuration } from "../lib/schedule";
 import { useEffect, useMemo, useState } from "react";
 import Icon from "./Icon";
 import Modal from "./Modal";
@@ -22,12 +23,6 @@ interface Props {
 
 // Rough motorcycle tank range (km) for the fuel-stop estimate.
 const TANK_RANGE_KM = 300;
-
-function formatDuration(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = Math.round(minutes % 60);
-  return h > 0 ? `${h} h ${m} min` : `${m} min`;
-}
 
 function ratingLabel(score: number): string {
   if (score >= 8) return "Traumstrecke";
@@ -131,7 +126,10 @@ export default function RouteModal({ waypoints, route, routeWx, onClose }: Props
         running: false,
         done: r.cached,
         total: r.cached,
-        msg: `${r.cached} Kacheln offline gespeichert${r.capped ? " (Limit erreicht – Detailzoom teils gekürzt)" : ""}.`,
+        msg:
+          r.cached === 0 && r.failed > 0
+            ? "Keine Kacheln geladen – besteht eine Internetverbindung?"
+            : `${r.cached} Kacheln offline gespeichert${r.failed > 0 ? `, ${r.failed} nicht geladen` : ""}${r.capped ? " (Limit erreicht – Detailzoom teils gekürzt)" : ""}.`,
       });
     } catch (e) {
       setOffline({ running: false, done: 0, total: 0, msg: "Fehler: " + (e as Error).message });

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  addDays, arrivalMin, dayDates, daysBetween, defaultStartMin, fmtHhMm, isoDate, parseHhMm,
+  addDays, arrivalMin, dayDates, daysBetween, defaultStartMin, fmtHhMm, formatDuration, isoDate, parseHhMm,
 } from "./schedule";
 import { computeDays } from "./days";
 import type { Waypoint } from "../types";
@@ -120,6 +120,13 @@ describe("planDays", () => {
     expect(kinds).not.toContain("sample@60"); // 2 km from pass
     expect(d.stations.find((s) => s.kind === "pass")?.name).toBe("Testpass");
   });
+  it("a waypoint on a pass is one station, named after the pass", () => {
+    const w = [wp("a"), wp("v", { name: "Via" }), wp("b")];
+    const pass = { name: "Testpass", lng: 8, lat: 46 + 33 * 0.009 };
+    const [d] = planDays(w, line([33, 40]), [pass], NOW);
+    expect(d.stations.filter((s) => s.kind === "pass")).toHaveLength(0);
+    expect(d.stations.find((s) => s.wpId === "v")).toMatchObject({ kind: "via", passName: "Testpass" });
+  });
   it("multi-day: each day restarts km and uses its own date", () => {
     const w = [wp("a"), wp("b", { dayEnd: true }), wp("c")];
     const ds = planDays(w, line([50, 50]), undefined, NOW);
@@ -147,5 +154,37 @@ describe("planDays – review fixes", () => {
     const [d] = planDays(w, line(Array(30).fill(10)), undefined, NOW);
     for (const p of w) expect(d.stations.some((s) => s.wpId === p.id)).toBe(true);
     expect(d.stations.every((s) => s.kind !== "sample")).toBe(true);
+  });
+});
+
+describe("formatDuration", () => {
+  it("rounds the total, never '1 h 60 min'", () => {
+    expect(formatDuration(119.7)).toBe("2 h 0 min");
+    expect(formatDuration(59.6)).toBe("1 h 0 min");
+    expect(formatDuration(44.4)).toBe("44 min");
+    expect(formatDuration(125)).toBe("2 h 5 min");
+  });
+});
+
+describe("dates across time zones", () => {
+  it("adds a day regardless of the local zone (hotel checkout)", () => {
+    const tz = process.env.TZ;
+    process.env.TZ = "Europe/Zurich";
+    try {
+      expect(addDays("2026-07-10", 1)).toBe("2026-07-11");
+      expect(addDays("2026-12-31", 1)).toBe("2027-01-01");
+      expect(addDays("2026-03-28", 1)).toBe("2026-03-29"); // DST change
+    } finally {
+      process.env.TZ = tz;
+    }
+  });
+
+  it("treats an emptied date like no date", () => {
+    const wps = [wp("a"), wp("b", { dayEnd: true, dayDate: "" }), wp("c")];
+    const d = dayDates(wps, computeDays(wps), "2026-07-10");
+    expect(d).toEqual([
+      { date: "2026-07-10", isDefault: true },
+      { date: "2026-07-11", isDefault: true },
+    ]);
   });
 });

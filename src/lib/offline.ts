@@ -52,7 +52,7 @@ export async function prefetchRouteTiles(
   coords: Coord[],
   onProgress: (p: PrefetchProgress) => void,
   opts: { minZoom?: number; maxZoom?: number; cap?: number } = {},
-): Promise<{ cached: number; capped: boolean }> {
+): Promise<{ cached: number; failed: number; capped: boolean }> {
   const resolved = await resolveTileTemplate(styleUrl);
   if (!resolved) throw new Error("Kachel-Quelle nicht gefunden.");
   const cap = opts.cap ?? 2200;
@@ -87,6 +87,7 @@ export async function prefetchRouteTiles(
 
   const cache = await caches.open(CACHE);
   let done = 0;
+  let saved = 0;
   const total = urls.length;
   onProgress({ done, total });
 
@@ -97,7 +98,10 @@ export async function prefetchRouteTiles(
       const u = urls[idx++];
       try {
         const res = await fetch(u);
-        if (res.ok) await cache.put(u, res.clone());
+        if (res.ok) {
+          await cache.put(u, res.clone());
+          saved++;
+        }
       } catch {
         /* skip failed tile */
       }
@@ -106,5 +110,5 @@ export async function prefetchRouteTiles(
     }
   }
   await Promise.all(Array.from({ length: CONC }, worker));
-  return { cached: done, capped };
+  return { cached: saved, failed: total - saved, capped };
 }

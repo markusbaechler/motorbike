@@ -167,7 +167,8 @@ export function applyMigration(p: MigrationPayload): MigrationResult {
       routesSkipped++;
       continue;
     }
-    saveRoute(r.name, r.waypoints);
+    // Storage full: stop, the remaining tours would fail the same way.
+    if (!saveRoute(r.name, r.waypoints, undefined, r)) break;
     have.add(f);
     routesAdded++;
   }

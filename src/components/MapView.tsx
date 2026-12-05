@@ -269,6 +269,10 @@ export default function MapView({
         suppressClickRef.current = false;
         return;
       }
+      // MapLibre reports clicks on markers (waypoints, weather chips) as map
+      // clicks too. They open a popup or do nothing, never add a point.
+      const target = e.originalEvent.target;
+      if (target instanceof Element && target.closest(".maplibregl-marker")) return;
       // A click while the context menu is open only closes the menu.
       if (ctxOpenRef.current) {
         setCtx(null);
@@ -318,6 +322,10 @@ export default function MapView({
       e: maplibregl.MapLayerMouseEvent | maplibregl.MapLayerTouchEvent,
     ) => {
       if (lockedRef.current) return;
+      // Left button / one finger only: a right click opens the context menu,
+      // two fingers zoom.
+      const oe = e.originalEvent;
+      if ("button" in oe ? oe.button !== 0 : oe.touches.length > 1) return;
       const idx = e.features?.[0]?.properties?.legIndex;
       if (idx === undefined || idx === null) return;
       e.preventDefault();
@@ -349,9 +357,31 @@ export default function MapView({
       map.dragPan.enable();
       map.getCanvas().style.cursor = "";
       dragSrc().setData(EMPTY);
+      // Swallow the click that follows a press-and-release on the line. After
+      // a real drag no click follows, so the flag must not wait for one (it
+      // would eat the next tap on the map).
       suppressClickRef.current = true;
+      setTimeout(() => (suppressClickRef.current = false), 0);
       insertRef.current(leg, e.lngLat.lng, e.lngLat.lat);
     };
+
+    // Released outside the map (or the touch was cancelled): the map never
+    // sees it. Drop the drag, otherwise the next click would insert a point.
+    const onCancel = () => {
+      if (legIndex === null) return;
+      legIndex = null;
+      map.dragPan.enable();
+      map.getCanvas().style.cursor = "";
+      dragSrc()?.setData(EMPTY);
+    };
+    document.addEventListener("mouseup", onCancel);
+    document.addEventListener("touchend", onCancel);
+    document.addEventListener("touchcancel", onCancel);
+    map.once("remove", () => {
+      document.removeEventListener("mouseup", onCancel);
+      document.removeEventListener("touchend", onCancel);
+      document.removeEventListener("touchcancel", onCancel);
+    });
 
     map.on("mousedown", "route-line", onDown);
     map.on("touchstart", "route-line", onDown);

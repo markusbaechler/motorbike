@@ -21,6 +21,16 @@ describe("analyse", () => {
     }
   });
 
+  it("adds up a steady climb over densely set points", () => {
+    // 6 % grade, a point every ~15 m: +0.9 m per point, 900 m in total.
+    const coords: number[][] = [];
+    for (let i = 0; i <= 1000; i++) coords.push([8 + i * 0.0002, 46, 500 + i * 0.9]);
+    const a = analyse([{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: coords } }]);
+    expect(a.ascentM).toBeGreaterThan(850);
+    expect(a.ascentM).toBeLessThanOrEqual(900);
+    expect(a.descentM).toBe(0);
+  });
+
   it("handles an empty feature list without throwing", () => {
     const a = analyse([]);
     expect(a.distanceKm).toBe(0);

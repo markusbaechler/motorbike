@@ -1,3 +1,4 @@
+import { formatDuration } from "../lib/schedule";
 import Icon from "./Icon";
 import type { TourCandidate } from "../lib/tourgen";
 
@@ -9,11 +10,7 @@ interface Props {
   onDiscard: () => void;
 }
 
-function fmtDur(min: number): string {
-  const h = Math.floor(min / 60);
-  const m = Math.round(min % 60);
-  return h > 0 ? `${h} h ${m} min` : `${m} min`;
-}
+const fmtDur = formatDuration;
 
 export default function TourGeniusPreview({
   candidates,

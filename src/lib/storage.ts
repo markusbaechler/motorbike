@@ -37,45 +37,61 @@ export function listRoutes(): SavedRoute[] {
   }
 }
 
-function persist(routes: SavedRoute[]): void {
-  localStorage.setItem(KEY, JSON.stringify(routes));
+/** Shown when a write fails (storage full, or blocked by the browser). */
+export const STORAGE_FAILED = "Speichern fehlgeschlagen – der Speicher des Browsers ist voll oder gesperrt.";
+
+// False when the browser refuses the write (quota exceeded, storage blocked).
+function persist(routes: SavedRoute[]): boolean {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(routes));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-export function saveRoute(name: string, waypoints: Waypoint[], id?: string): SavedRoute {
+/**
+ * Save a tour (new, or over the one with `id`). Null when the browser refused
+ * the write. `stamps` keeps the original dates of a tour carried over from
+ * another address.
+ */
+export function saveRoute(
+  name: string,
+  waypoints: Waypoint[],
+  id?: string,
+  stamps?: { createdAt: number; updatedAt: number },
+): SavedRoute | null {
   const routes = listRoutes();
   const now = Date.now();
   if (id) {
     const idx = routes.findIndex((r) => r.id === id);
     if (idx >= 0) {
       routes[idx] = { ...routes[idx], name, waypoints, updatedAt: now };
-      persist(routes);
-      return routes[idx];
+      return persist(routes) ? routes[idx] : null;
     }
   }
   const route: SavedRoute = {
     id: `r-${now}-${Math.random().toString(36).slice(2, 7)}`,
     name,
-    createdAt: now,
-    updatedAt: now,
+    createdAt: stamps?.createdAt || now,
+    updatedAt: stamps?.updatedAt || now,
     waypoints,
   };
   routes.unshift(route);
-  persist(routes);
-  return route;
+  return persist(routes) ? route : null;
 }
 
-export function deleteRoute(id: string): void {
-  persist(listRoutes().filter((r) => r.id !== id));
+export function deleteRoute(id: string): boolean {
+  return persist(listRoutes().filter((r) => r.id !== id));
 }
 
-export function renameRoute(id: string, name: string): void {
+export function renameRoute(id: string, name: string): boolean {
   const routes = listRoutes();
   const r = routes.find((x) => x.id === id);
-  if (r) {
-    r.name = name;
-    r.updatedAt = Date.now();
-    persist(routes);
-  }
+  if (!r) return true;
+  r.name = name;
+  r.updatedAt = Date.now();
+  return persist(routes);
 }
 
 // --- Auto-saved draft of the route currently being planned ---
@@ -121,7 +137,11 @@ export function loadDraft(): RouteDraft | null {
 }
 
 export function clearDraft(): void {
-  localStorage.removeItem(DRAFT_KEY);
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    /* storage unavailable → nothing to clear */
+  }
 }
 
 // --- File export / import (device transfer & sharing) ---
@@ -172,7 +192,17 @@ const RECENT_MAX = 8;
 export function getRecentPlaces(): RecentPlace[] {
   try {
     const data = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
-    return Array.isArray(data) ? (data as RecentPlace[]) : [];
+    if (!Array.isArray(data)) return [];
+    // Untrusted like everything else in storage: a broken entry must not
+    // crash the search box.
+    return data.filter(
+      (r): r is RecentPlace =>
+        !!r &&
+        typeof r === "object" &&
+        typeof r.name === "string" &&
+        Number.isFinite(r.lat) &&
+        Number.isFinite(r.lng),
+    );
   } catch {
     return [];
   }
@@ -213,6 +243,10 @@ export function getBookingPrefs(): BookingPrefs {
 }
 
 export function saveBookingPrefs(prefs: BookingPrefs): void {
-  localStorage.setItem(BOOKING_KEY, JSON.stringify(prefs));
+  try {
+    localStorage.setItem(BOOKING_KEY, JSON.stringify(prefs));
+  } catch {
+    /* storage full / unavailable → the choice lasts for this session only */
+  }
 }
 
