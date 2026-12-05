@@ -50,6 +50,7 @@ function Dialog({
   initialFocus,
 }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
+  const downOnBackdrop = useRef(false);
   const titleId = useId();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -81,6 +82,13 @@ function Dialog({
         const first = items[0];
         const last = items[items.length - 1];
         const active = document.activeElement;
+        // Focus fell out of the dialog (the focused control was removed):
+        // pull it back in instead of tabbing through the page behind.
+        if (!boxRef.current.contains(active)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+          return;
+        }
         if (e.shiftKey && (active === first || active === boxRef.current)) {
           e.preventDefault();
           last.focus();
@@ -100,7 +108,16 @@ function Dialog({
   }, []);
 
   return (
-    <div className={`modal-backdrop ${backdropClassName}`} onClick={onClose}>
+    <div
+      className={`modal-backdrop ${backdropClassName}`}
+      // Close only on a real backdrop click: a drag that starts inside the
+      // dialog (text selection) and ends outside also "clicks" the backdrop.
+      onMouseDown={(e) => (downOnBackdrop.current = e.target === e.currentTarget)}
+      onClick={(e) => {
+        if (downOnBackdrop.current && e.target === e.currentTarget) onClose();
+        downOnBackdrop.current = false;
+      }}
+    >
       <div
         ref={boxRef}
         className={`modal ${className}`}

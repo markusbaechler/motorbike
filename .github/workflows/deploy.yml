@@ -64,6 +64,7 @@ jobs:
 
   # Website-Build auf pudgilly.ch anstossen (repository_dispatch "planer-updated").
   notify-website:
+    needs: build
     if: github.event_name == 'push'
     runs-on: ubuntu-26.04
     steps:

@@ -42,7 +42,8 @@ export function dayDates(
   let prev: string | null = null;
   for (const span of days) {
     const own = waypoints[span.endIdx]?.dayDate;
-    const date: string = own ?? (prev ? addDays(prev, 1) : today);
+    // "||": an emptied date field once stored "" (older drafts still have it).
+    const date: string = own || (prev ? addDays(prev, 1) : today);
     out.push({ date, isDefault: !own });
     prev = date;
   }
@@ -88,6 +89,7 @@ export interface Station {
   kind: StationKind;
   name?: string; // waypoint / pass name
   wpId?: string; // set for start/via/end
+  passName?: string; // a waypoint that sits on a known pass
 }
 export interface DayPlan {
   day: number;
@@ -103,6 +105,7 @@ export const SAMPLE_KM = 30;
 export const MIN_GAP_KM = 8;
 export const MAX_STATIONS = 25;
 const PASS_RADIUS_M = 300;
+const SAME_SPOT_KM = 0.5;
 
 // Track point with distance and riding time since the day's start.
 interface TrackPt {
@@ -210,9 +213,13 @@ export function planDays(
           break;
         }
       }
-      if (hit && !fixed.some((s) => s.kind === "pass" && s.name === p.name)) {
-        fixed.push(at(hit, "pass", { name: p.name }));
-      }
+      if (!hit || fixed.some((s) => (s.kind === "pass" ? s.name : s.passName) === p.name)) continue;
+      // A waypoint set on the pass itself (Pässeplaner, Tour-Genius) already
+      // is that station: name it instead of listing the same spot twice.
+      const km = hit.km;
+      const onWp = fixed.find((s) => s.wpId && !s.passName && Math.abs(s.km - km) < SAME_SPOT_KM);
+      if (onWp) onWp.passName = p.name;
+      else fixed.push(at(hit, "pass", { name: p.name }));
     }
 
     // Samples every SAMPLE_KM, spread wider when the day would exceed MAX_STATIONS.
@@ -229,4 +236,12 @@ export function planDays(
     plan.stations = [...fixed, ...keep].sort((a, b) => a.km - b.km);
     return plan;
   });
+}
+
+/** "2 h 5 min" / "45 min". Rounds the total first, so there is never "1 h 60 min". */
+export function formatDuration(minutes: number): string {
+  const total = Math.max(0, Math.round(minutes));
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return h > 0 ? `${h} h ${m} min` : `${m} min`;
 }

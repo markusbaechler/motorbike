@@ -11,7 +11,7 @@ import type { GeoResult } from "../lib/geocoding";
 import type { BookingPrefs } from "../lib/storage";
 import { isFair } from "../lib/weather";
 import { stationWx, type RouteWeather } from "../lib/useRouteWeather";
-import { fmtHhMm } from "../lib/schedule";
+import { fmtHhMm, formatDuration } from "../lib/schedule";
 import type { RouteProfile, RouteResult, Waypoint } from "../types";
 
 interface Props {
@@ -98,12 +98,6 @@ export const PROFILE_HINT: Record<RouteProfile, string> = {
   kurvig_plus: "Fun 2: maximal kurvig, nimmt auch Umwege in Kauf",
   schnell: "Schnell: direkt, auch über die Autobahn",
 };
-
-function formatDuration(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = Math.round(minutes % 60);
-  return h > 0 ? `${h} h ${m} min` : `${m} min`;
-}
 
 // Full name (hotel search etc.); map-placed points only have coordinates.
 function placeName(wp: Waypoint): string {
@@ -630,7 +624,7 @@ export default function RoutePanel({
                     className="day-date-input"
                     type="date"
                     value={overnight.dayDate ?? ""}
-                    onChange={(e) => onSetDayMeta(overnight.id, { dayDate: e.target.value })}
+                    onChange={(e) => onSetDayMeta(overnight.id, { dayDate: e.target.value || undefined })}
                   />
                   {plan && (
                     <label className="day-start">

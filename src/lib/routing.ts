@@ -164,19 +164,34 @@ let curvyProfilePromise: Promise<string | null> | undefined;
 function getCurvyProfileId(): Promise<string | null> {
   if (!curvyProfilePromise) {
     curvyProfilePromise = (async () => {
+      // Without a timeout a hanging upload would hold up every Fun route.
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
       try {
         const res = await fetch(`${BROUTER}/brouter/profile`, {
           method: "POST",
           headers: { "Content-Type": "text/plain" },
           body: CURVY_PROFILE,
+          signal: ctrl.signal,
         });
         if (!res.ok) return null;
         const j = (await res.json()) as { profileid?: string; error?: string };
         return j && j.profileid && !j.error ? j.profileid : null;
       } catch {
         return null;
+      } finally {
+        clearTimeout(timer);
       }
     })();
+    // A failed upload (offline, throttled) must not pin the whole session to
+    // the stock profiles: try again later, after a pause for the server.
+    const mine = curvyProfilePromise;
+    void mine.then((id) => {
+      if (id !== null) return;
+      setTimeout(() => {
+        if (curvyProfilePromise === mine) curvyProfilePromise = undefined;
+      }, PROFILE_RETRY_MS);
+    });
   }
   return curvyProfilePromise;
 }
@@ -216,6 +231,7 @@ interface Leg {
 // pause after a 403), gets a timeout, and is retried with exponential backoff
 // on timeouts, network errors and 5xx.
 const REQUEST_TIMEOUT_MS = 20000;
+const PROFILE_RETRY_MS = 60000;
 const MAX_TRIES = 4;
 
 const abortError = () => new DOMException("Aborted", "AbortError");
@@ -232,9 +248,18 @@ async function fetchWithTimeout(url: string, signal?: AbortSignal): Promise<Resp
   const ctrl = new AbortController();
   const onAbort = () => ctrl.abort();
   signal?.addEventListener("abort", onAbort, { once: true });
-  const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, REQUEST_TIMEOUT_MS);
   try {
     return await fetch(url, { signal: ctrl.signal });
+  } catch (e) {
+    // Our own timeout also surfaces as an AbortError; it must not pass for
+    // the caller's abort (that one ends silently, without retry or message).
+    if (timedOut && !signal?.aborted) throw new Error("Routing-Dienst antwortet nicht (Zeitüberschreitung).");
+    throw e;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
@@ -268,7 +293,7 @@ async function brouterFetch(url: string, signal?: AbortSignal): Promise<Response
       return res;
     } catch (e) {
       // The caller aborted (e.g. waypoints changed) → propagate, don't retry.
-      if (signal?.aborted || (e as Error).name === "AbortError") throw abortError();
+      if (signal?.aborted) throw abortError();
       // Otherwise it was our timeout or a network error → retry.
       lastErr = e as Error;
       if (attempt < MAX_TRIES - 1) {
@@ -337,7 +362,13 @@ function cachedLeg(
     // The request itself is only cancelled once every caller has let go.
     const onAbort = () => {
       shared.refs--;
-      if (shared.refs <= 0) shared.ctrl.abort();
+      if (shared.refs <= 0) {
+        shared.ctrl.abort();
+        // The abandoned request may take a while to wind down (retry pause);
+        // a caller arriving meanwhile must start a fresh one, not inherit
+        // the abort.
+        if (legInflight.get(key) === shared) legInflight.delete(key);
+      }
       reject(abortError());
     };
     if (signal?.aborted) {

@@ -37,6 +37,8 @@ export interface RouteAnalysis {
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const round1 = (v: number) => Math.round(v * 10) / 10;
+// Elevation changes below this (metres) count as measurement noise.
+const ELE_NOISE_M = 1;
 
 function collectCoords(features: GeoJSON.Feature[]): Coord[] {
   const coords: Coord[] = [];
@@ -195,11 +197,18 @@ export function analyse(features: GeoJSON.Feature[], knownPasses?: KnownPass[]):
       minEle = Math.min(minEle, ele);
       maxEle = Math.max(maxEle, ele);
       if (prevEle !== null) {
+        // Hysteresis against elevation noise: the reference only moves once
+        // the change exceeds the threshold, so a steady climb over densely
+        // set points (under 1 m per point) still adds up.
         const d = ele - prevEle;
-        if (d > 1) ascentM += d;
-        else if (d < -1) descentM += -d;
-      }
-      prevEle = ele;
+        if (d > ELE_NOISE_M) {
+          ascentM += d;
+          prevEle = ele;
+        } else if (d < -ELE_NOISE_M) {
+          descentM += -d;
+          prevEle = ele;
+        }
+      } else prevEle = ele;
       profile.push({ km: cumM / 1000, ele });
     }
   }

@@ -280,6 +280,23 @@ async function loadKnownPasses(): Promise<void> {
   }
 }
 
+/**
+ * The router's own failure among rejected candidates (throttled, down, no
+ * connection). When no candidate came back at all, this is the honest
+ * message, not "no tour found – try another start".
+ */
+function serviceFailure(settled: PromiseSettledResult<unknown>[]): Error | undefined {
+  for (const s of settled) {
+    if (s.status !== "rejected" || !(s.reason instanceof Error)) continue;
+    // fetch() rejects with a TypeError when there is no connection.
+    if (s.reason instanceof TypeError) {
+      return new Error("Routing-Dienst nicht erreichbar – besteht eine Internetverbindung?");
+    }
+    if (/ausgelastet|antwortet nicht/.test(s.reason.message)) return s.reason;
+  }
+  return undefined;
+}
+
 export async function findTours(
   start: { lat: number; lng: number; name?: string },
   duration: TourDuration,
@@ -287,6 +304,8 @@ export async function findTours(
   signal?: AbortSignal,
   onProgress?: ProgressFn,
 ): Promise<TourCandidate[]> {
+  // Why the router refused, if it did (see serviceFailure).
+  let failure: Error | undefined;
   await loadKnownPasses();
   const target = TARGET_KM[duration];
   const baseRadiusM = ((target / DETOUR) * 1000) / (2 * Math.PI);
@@ -452,6 +471,7 @@ export async function findTours(
       ),
     );
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    failure ??= serviceFailure(settled);
     return settled
       .filter((x): x is PromiseFulfilledResult<TourCandidate> => x.status === "fulfilled")
       .map((x) => x.value);
@@ -493,6 +513,7 @@ export async function findTours(
     for (const ps of passSets) jobs.push(buildStops(ps.stops, ps.passes));
     const settled = await Promise.allSettled(withProgress(jobs, "Varianten", onProgress));
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    failure ??= serviceFailure(settled);
     return settled
       .filter((s): s is PromiseFulfilledResult<TourCandidate> => s.status === "fulfilled")
       .map((s) => s.value);
@@ -506,6 +527,7 @@ export async function findTours(
   }
 
   if (ok.length === 0) {
+    if (failure) throw failure;
     throw new Error("Keine Tour gefunden. Anderen Start oder eine andere Dauer versuchen.");
   }
 
@@ -572,6 +594,8 @@ export async function findToursToDest(
   signal?: AbortSignal,
   onProgress?: ProgressFn,
 ): Promise<TourCandidate[]> {
+  // Why the router refused, if it did (see serviceFailure).
+  let failure: Error | undefined;
   await loadKnownPasses();
   const a: Coord = [start.lng, start.lat];
   const b: Coord = [dest.lng, dest.lat];
@@ -655,10 +679,12 @@ export async function findToursToDest(
 
   const settled = await Promise.allSettled(withProgress(jobs, "Varianten", onProgress));
   if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+  failure ??= serviceFailure(settled);
   const ok = settled
     .filter((s): s is PromiseFulfilledResult<TourCandidate> => s.status === "fulfilled")
     .map((s) => s.value);
   if (ok.length === 0) {
+    if (failure) throw failure;
     throw new Error("Keine Strecke gefunden. Anderen Start/Zielort oder eine andere Dauer versuchen.");
   }
 

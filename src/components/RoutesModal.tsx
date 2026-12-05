@@ -9,6 +9,7 @@ import {
   parseRouteFile,
   renameRoute,
   saveRoute,
+  STORAGE_FAILED,
   type SavedRoute,
 } from "../lib/storage";
 import { computeDays } from "../lib/days";
@@ -54,7 +55,10 @@ export default function RoutesModal({ currentWaypoints, onLoad, onClubTours, onC
 
   const doSave = () => {
     const n = name.trim() || `Tour ${new Date().toLocaleDateString("de-CH")}`;
-    saveRoute(n, currentWaypoints);
+    if (!saveRoute(n, currentWaypoints)) {
+      setInfo(STORAGE_FAILED);
+      return;
+    }
     setName("");
     setInfo(`„${n}“ gespeichert.`);
     refresh();
@@ -69,7 +73,7 @@ export default function RoutesModal({ currentWaypoints, onLoad, onClubTours, onC
     if (pending?.kind !== "rename") return;
     const n = renameValue.trim();
     if (n) {
-      renameRoute(pending.route.id, n.slice(0, 80));
+      if (!renameRoute(pending.route.id, n.slice(0, 80))) setInfo(STORAGE_FAILED);
       refresh();
     }
     setPending(null);
@@ -78,8 +82,11 @@ export default function RoutesModal({ currentWaypoints, onLoad, onClubTours, onC
   const applyLoad = (p: Extract<Pending, { kind: "load" }>) => {
     onLoad(p.waypoints);
     if (p.saveAs) {
-      saveRoute(p.saveAs, p.waypoints);
-      setInfo(`„${p.saveAs}“ importiert und geladen.`);
+      setInfo(
+        saveRoute(p.saveAs, p.waypoints)
+          ? `„${p.saveAs}“ importiert und geladen.`
+          : `„${p.saveAs}“ geladen, aber nicht in „Meine Touren“ abgelegt. ${STORAGE_FAILED}`,
+      );
       refresh();
     }
     setPending(null);
@@ -236,7 +243,7 @@ export default function RoutesModal({ currentWaypoints, onLoad, onClubTours, onC
           confirmLabel="Löschen"
           danger
           onConfirm={() => {
-            deleteRoute(pending.route.id);
+            if (!deleteRoute(pending.route.id)) setInfo(STORAGE_FAILED);
             setPending(null);
             refresh();
           }}

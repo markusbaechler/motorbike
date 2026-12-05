@@ -29,6 +29,9 @@ export default function PlaceInput({ value, placeholder, bias, autoFocus, onChan
   const [active, setActive] = useState(-1);
   const listId = useId();
   const typed = useRef(false);
+  // Typed since the last pick / parent-set value. Enter on an already
+  // resolved place must not geocode its label and replace the pick.
+  const dirty = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout>>();
   const controllerRef = useRef<AbortController>();
@@ -44,6 +47,7 @@ export default function PlaceInput({ value, placeholder, bias, autoFocus, onChan
       // list still open belongs to the previous text.
       stopLookup();
       setOpen(false);
+      dirty.current = false;
       return;
     }
     typed.current = false;
@@ -77,6 +81,7 @@ export default function PlaceInput({ value, placeholder, bias, autoFocus, onChan
 
   const choose = (r: GeoResult) => {
     stopLookup();
+    dirty.current = false;
     onPick(r);
     setResults([]);
     setResultsFor("");
@@ -110,6 +115,7 @@ export default function PlaceInput({ value, placeholder, bias, autoFocus, onChan
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
+      if (!dirty.current) return;
       // Highlighted suggestion, the first one of an up-to-date list ("Sion"
       // + Enter is enough), or a fresh search for an outdated list.
       const action = enterAction({ active: visible ? active : -1, count: results.length, resultsFor, query: value });
@@ -154,6 +160,7 @@ export default function PlaceInput({ value, placeholder, bias, autoFocus, onChan
         autoFocus={autoFocus}
         onChange={(e) => {
           typed.current = true;
+          dirty.current = true;
           onChange(e.target.value);
         }}
         onFocus={() => {

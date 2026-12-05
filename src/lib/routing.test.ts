@@ -149,6 +149,40 @@ describe("routing against the public BRouter", () => {
     await fetchRoute([a, b]);
     expect(calls()).toHaveLength(2);
   });
+
+  it("lets a new caller start afresh while an abandoned leg still winds down", async () => {
+    // First answer 502 → the request sleeps in its retry pause when the caller aborts.
+    const f = vi.fn().mockResolvedValueOnce(resp(502)).mockResolvedValue(resp(200));
+    vi.stubGlobal("fetch", f);
+    const [a, b] = fresh();
+    const ctrl = new AbortController();
+    const p = fetchRoute([a, b], ctrl.signal);
+    await new Promise((r) => setTimeout(r, 20));
+    ctrl.abort();
+    await expect(p).rejects.toMatchObject({ name: "AbortError" });
+    expect((await fetchRoute([a, b])).distanceKm).toBeCloseTo(12);
+  });
+
+  it("retries after its own timeout instead of ending like a user abort", async () => {
+    vi.useFakeTimers();
+    try {
+      let hung = false;
+      const f = vi.fn().mockImplementation((_u: string, init?: { method?: string; signal?: AbortSignal }) => {
+        if (init?.method === "POST" || hung) return Promise.resolve(resp(200));
+        hung = true;
+        return new Promise((_r, reject) =>
+          init!.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))),
+        );
+      });
+      vi.stubGlobal("fetch", f);
+      const [a, b] = fresh();
+      const p = fetchRoute([a, b]);
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect((await p).distanceKm).toBeCloseTo(12);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 // The Fun profiles route motorcycles, not mopeds. Reported: Wolfgangpass →

@@ -21,6 +21,7 @@ export default function OutlookBox({ lat, lng }: { lat: number; lng: number }) {
       .catch((e) => {
         if ((e as Error).name !== "AbortError") setError(true);
       });
+    setPlace(null); // the old name must not head the new place's forecast
     reverseGeocode(lat, lng, ctrl.signal)
       // "Val Frisal, Graubünden, Schweiz" → "Val Frisal, Graubünden"
       .then((p) => setPlace(p ? p.split(", ").slice(0, 2).join(", ") : null))

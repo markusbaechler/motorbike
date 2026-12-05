@@ -1,6 +1,6 @@
 // Weather forecast via Open-Meteo – free, key-less, CORS-enabled.
 // https://open-meteo.com/
-import type { Station } from "./schedule";
+import { addDays, type Station } from "./schedule";
 
 // WMO weather code → short German label.
 export function codeLabel(code: number): string {
@@ -35,7 +35,8 @@ export interface HourWx {
   wind: number;
 }
 type Arr = (number | null)[];
-// One location's hourly values for one day, index = local hour 0–23.
+// One location's hourly values from midnight of the day, index = local hour
+// (0–23 the day itself, 24–47 the night and day after).
 export interface Series {
   temp: Arr;
   prob: Arr;
@@ -54,7 +55,8 @@ export function hourlyUrl(pts: { lat: number; lng: number; ele?: number }[], dat
     `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}` +
     (allEle ? `&elevation=${pts.map((p) => Math.round(p.ele!)).join(",")}` : "") +
     `&hourly=temperature_2m,precipitation_probability,precipitation,weather_code,wind_speed_10m` +
-    `&timezone=Europe%2FZurich&start_date=${date}&end_date=${date}`
+    // Two days: a ride into the night arrives after midnight (hour 24+).
+    `&timezone=Europe%2FZurich&start_date=${date}&end_date=${addDays(date, 1)}`
   );
 }
 

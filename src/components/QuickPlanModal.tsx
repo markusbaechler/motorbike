@@ -15,6 +15,10 @@ export interface QuickStop {
   lat: number;
   legProfile: RouteProfile;
   dayEnd?: boolean;
+  // The existing waypoint a stop was opened from ("Tour bearbeiten"). Comes
+  // back only while the stop is untouched, so what the form doesn't show
+  // (own name, day name/date/start) is not lost.
+  source?: Waypoint;
 }
 
 // A point clicked (or a form marker dragged) on the map beside the sidebar.
@@ -40,7 +44,13 @@ interface Slot {
   value: string;
   picked?: GeoResult;
   legProfile: RouteProfile;
+  // Pre-filled from an existing waypoint; valid while `picked` is still `at`.
+  source?: { at: GeoResult; waypoint: Waypoint };
 }
+
+/** The waypoint behind a slot, unless the rider picked another place for it. */
+const sourceOf = (slot: Slot): Waypoint | undefined =>
+  slot.source && slot.picked === slot.source.at ? slot.source.waypoint : undefined;
 
 interface Day {
   id: number;
@@ -62,12 +72,16 @@ interface Props {
 }
 
 let uid = 1;
-const makeSlot = (profile: RouteProfile, stop?: QuickStop): Slot => ({
-  id: uid++,
-  value: stop ? stop.name ?? `${stop.lat.toFixed(4)}, ${stop.lng.toFixed(4)}` : "",
-  picked: stop ? { name: stop.name ?? "Punkt", lng: stop.lng, lat: stop.lat } : undefined,
-  legProfile: stop ? stop.legProfile : profile,
-});
+const makeSlot = (profile: RouteProfile, stop?: QuickStop): Slot => {
+  const picked = stop ? { name: stop.name ?? "Punkt", lng: stop.lng, lat: stop.lat } : undefined;
+  return {
+    id: uid++,
+    value: stop ? stop.name ?? `${stop.lat.toFixed(4)}, ${stop.lng.toFixed(4)}` : "",
+    picked,
+    legProfile: stop ? stop.legProfile : profile,
+    source: picked && stop?.source ? { at: picked, waypoint: stop.source } : undefined,
+  };
+};
 
 // Split a flat stop list (start + stops, days separated by dayEnd) into a
 // start slot plus per-day stop lists.
@@ -283,16 +297,24 @@ export default function QuickPlanModal({
       const flat: QuickStop[] = [];
       const startPlace = await resolve(start, ctrl.signal);
       if (!startPlace) throw new Error("Bitte einen Start angeben.");
-      flat.push({ name: startPlace.name, lng: startPlace.lng, lat: startPlace.lat, legProfile: start.legProfile });
+      const startSrc = sourceOf(start);
+      flat.push({
+        // An untouched stop keeps its name as it was (also "no name yet").
+        name: startSrc ? startSrc.name : startPlace.name,
+        lng: startPlace.lng,
+        lat: startPlace.lat,
+        legProfile: start.legProfile,
+        source: startSrc,
+      });
       let prev = { lat: startPlace.lat, lng: startPlace.lng };
 
       for (let di = 0; di < days.length; di++) {
         const day = days[di];
-        const resolvedDay: { place: GeoResult; legProfile: RouteProfile }[] = [];
+        const resolvedDay: { place: GeoResult; legProfile: RouteProfile; source?: Waypoint }[] = [];
         for (const slot of day.stops) {
           const place = await resolve(slot, ctrl.signal, prev);
           if (place) {
-            resolvedDay.push({ place, legProfile: slot.legProfile });
+            resolvedDay.push({ place, legProfile: slot.legProfile, source: sourceOf(slot) });
             prev = { lat: place.lat, lng: place.lng };
           }
         }
@@ -303,11 +325,12 @@ export default function QuickPlanModal({
           const isDayLast = idx === resolvedDay.length - 1;
           const isFinalDay = di === days.length - 1;
           flat.push({
-            name: r.place.name,
+            name: r.source ? r.source.name : r.place.name,
             lng: r.place.lng,
             lat: r.place.lat,
             legProfile: r.legProfile,
             dayEnd: isDayLast && !isFinalDay,
+            source: r.source,
           });
         });
       }

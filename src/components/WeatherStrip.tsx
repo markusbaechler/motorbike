@@ -27,7 +27,8 @@ export default function WeatherStrip({ plan, state }: { plan: DayPlan; state: Da
     <div className="wx-day">
       {sum && (
         <p className={`wx-summary ${isFair(sum.worstCode) ? "fair" : "wet"}`}>
-          <Icon name={weatherIcon(sum.worstCode)} size={15} /> Unterwegs {sum.tMin}–{sum.tMax}° · max.{" "}
+          <Icon name={weatherIcon(sum.worstCode)} size={15} /> Unterwegs{" "}
+          {sum.tMin === sum.tMax ? sum.tMin : `${sum.tMin}–${sum.tMax}`}° · max.{" "}
           {pct(sum.maxProb)} Regen{sum.maxPrecip > 0 ? ` · bis ${sum.maxPrecip.toFixed(1)} mm` : ""}
           {plan.daysAhead >= 2 && <span className="wx-trend"> · Trend, unsicher</span>}
         </p>
@@ -52,7 +53,9 @@ export default function WeatherStrip({ plan, state }: { plan: DayPlan; state: Da
               ) : (
                 <span className="wx-temp">–</span>
               )}
-              {st.kind === "pass" && <span className="wx-name">{st.name}</span>}
+              {(st.kind === "pass" || st.passName) && (
+                <span className="wx-name">{st.kind === "pass" ? st.name : st.passName}</span>
+              )}
             </li>
           );
         })}

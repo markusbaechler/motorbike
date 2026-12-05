@@ -24,7 +24,7 @@ describe("hourlyUrl", () => {
     const u = hourlyUrl([{ lat: 46.12346, lng: 8.5, ele: 2165 }, { lat: 46.2, lng: 8.6, ele: 500 }], "2026-10-10");
     expect(u).toContain("latitude=46.1235,46.2000");
     expect(u).toContain("elevation=2165,500");
-    expect(u).toContain("start_date=2026-10-10&end_date=2026-10-10");
+    expect(u).toContain("start_date=2026-10-10&end_date=2026-10-11");
     expect(u).toContain("timezone=Europe%2FZurich");
     expect(hourlyUrl([{ lat: 46, lng: 8 }, { lat: 46, lng: 8, ele: 1 }], "2026-10-10")).not.toContain("elevation=");
   });
